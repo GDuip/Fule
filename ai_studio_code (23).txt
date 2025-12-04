@@ -1,0 +1,306 @@
+--[[
+=======================================================================================================================
+    Chimera Engine v5.0 - Ultimate Humanized Control System for Logitech G Hub
+    Focus: Hybrid Algorithmic Humanization & Plausible Imperfection
+-----------------------------------------------------------------------------------------------------------------------
+    - Combines the best features of all previous versions.
+    - Integrates 10 new advanced core algorithms for undetectability.
+    - This script pushes the limits of G-Hub's capabilities for safety and performance.
+-----------------------------------------------------------------------------------------------------------------------
+    DISCLAIMER: This is an educational project to simulate human input. The use of such scripts in online
+    games like Valorant carries a significant risk of a permanent ban. No script is truly "undetectable."
+    Anti-cheat systems are sophisticated and ever-evolving. USE AT YOUR OWN EXTREME RISK.
+=======================================================================================================================
+]]
+
+--//===============================================================================================================//--
+--//                                             [1] PRIMARY CONFIGURATION                                         //--
+--//===============================================================================================================//--
+local Config = {
+    -- Keybinds
+    keys = {
+        master_toggle   = 5,      -- Mouse Button 5: Turns the entire script ON/OFF.
+        cycle_weapon    = 4,      -- Mouse Button 4: Cycles to the next weapon profile.
+        cycle_fire_mode = 3,      -- Middle Mouse Button: Cycles between SPRAY, BURST, and TAP modes.
+        panic_key       = "delete", -- Instantly disables all script functions.
+        stealth_key     = "end",    -- Toggles Stealth Mode for reduced assistance.
+        -- In-game binds (MUST match your game settings)
+        ads_key         = 2,      -- Right Mouse Button.
+        crouch_key      = "lctrl",
+    },
+    -- Global Modifiers
+    modifiers = {
+        ads_reduction   = 0.75,
+        crouch_reduction= 0.85,
+    },
+    -- OSD & Feedback
+    feedback = {
+        osd_enabled     = true,
+    },
+}
+
+--//===============================================================================================================//--
+--//                                        [2] ADVANCED HUMANIZATION ENGINE                                       //--
+--//===============================================================================================================//--
+local Humanization = {
+    -- Base variability settings
+    timing_variability      = 15,   -- Adds random variation to all delays (ms).
+    reaction_time           = {min = 20, max = 50}, -- Simulates human reaction delay before compensation starts.
+
+    -- [ALGO 1] Dynamic Confidence Model: As sprays get longer, "confidence" drops, increasing error.
+    confidence_threshold    = 8,    -- After this many bullets, confidence starts to drop.
+    confidence_decay_rate   = 0.05, -- How quickly error increases after the threshold (lower is subtler).
+
+    -- [ALGO 2] Micro-Correction Algorithm: Simulates tiny, subconscious wrist adjustments during a spray.
+    micro_correction_chance = 30,   -- (0-100%) chance to perform a micro-correction on each movement segment.
+    micro_correction_strength= 1.2, -- How strong the corrective flick is.
+
+    -- [ALGO 3] First Shot "Settling" Algorithm: Mimics over-correction on the first shot, then stabilizing.
+    first_shot_multiplier   = 1.1,  -- First shot recoil compensation is 110% of the normal value.
+    settling_shot_multiplier= 0.95, -- Bullets 2-4 are slightly under-compensated to mimic settling in.
+}
+
+--//===============================================================================================================//--
+--//                          [3] PROFILE-SPECIFIC HUMANIZATION & WEAPON LIBRARY                                   //--
+--//===============================================================================================================//--
+local WeaponLibrary = {
+    vandal = {
+        name = "Vandal",
+        recoil = {
+            {22, 0, 109}, {21, 0, 109}, {20, -1, 109}, {19, 1, 109}, {18, 1, 109}, {17, 2, 109},
+            {16, -2, 109}, {15, 1, 109}, {14, -1, 109}, {13, 2, 109}, {12, -2, 109}, {11, 1, 109},
+        },
+        -- [ALGO 9] Profile-Specific Humanization: Vandal is harder to control than Phantom.
+        humanization = {
+            fatigue_factor      = 0.18, -- Spray control degrades faster.
+            error_chance        = 25,   -- Higher chance of intentional errors.
+            error_strength      = 1.8,
+        }
+    },
+    phantom = {
+        name = "Phantom",
+        recoil = {
+            {11, 0, 98}, {11, 0, 98}, {10, 1, 98}, {9, -1, 98}, {8, 1, 98}, {8, -2, 98},
+            {7, 2, 98}, {7, -1, 98}, {6, 1, 98}, {6, -2, 98}, {6, 2, 98}, {5, -1, 98},
+        },
+        humanization = {
+            fatigue_factor      = 0.12, -- More controllable spray.
+            error_chance        = 15,
+            error_strength      = 1.5,
+        }
+    },
+}
+local WeaponOrder = {"vandal", "phantom"}
+local FireModes = {"SPRAY", "BURST", "TAP"}
+
+--//===============================================================================================================//--
+--//                                           CORE ENGINE (DO NOT EDIT)                                           //--
+--//===============================================================================================================//--
+local State = {
+    master_enabled = true,
+    fire_active = false,
+    weapon_index = 1,
+    fire_mode_index = 1,
+    bullet_count = 0,
+    stealth_mode = false,
+    last_action_time = 0, -- [ALGO 8] For Action Chaining Cooldown
+    engagement_mode = "NEUTRAL", -- [ALGO 4] NEUTRAL or PANIC
+}
+
+local function UpdateOSD()
+    if not Config.feedback.osd_enabled then return end
+    local status = "DISABLED"
+    if State.master_enabled then status = State.stealth_mode and "STEALTH" or "ACTIVE" end
+    local weapon = WeaponLibrary[WeaponOrder[State.weapon_index]].name
+    local fire_mode = FireModes[State.fire_mode_index]
+    OutputLCDMessage(string.format("[%s] | %s | %s", status, weapon, fire_mode), 5000)
+end
+
+-- [ALGO 5] Bézier Curve Mouse Pathing: Replaces linear movement with curved, human-like paths.
+local function BezierMove(x, y, duration)
+    local steps = math.max(3, math.floor(duration / 5))
+    -- Generate a random intermediate control point to create the curve
+    local control_x = (math.random() - 0.5) * x
+    local control_y = (math.random() - 0.5) * y
+    
+    local last_x, last_y = 0, 0
+    for i = 1, steps do
+        local t = i / steps
+        -- Quadratic Bézier curve formula: B(t) = (1-t)^2*P0 + 2(1-t)t*P1 + t^2*P2
+        -- P0 is start (0,0), P1 is control point, P2 is end (x,y)
+        local current_x = (2 * (1 - t) * t * control_x) + (t * t * x)
+        local current_y = (2 * (1 - t) * t * control_y) + (t * t * y)
+        
+        local move_x = current_x - last_x
+        local move_y = current_y - last_y
+
+        -- [ALGO 2] Apply Micro-Corrections mid-movement
+        if math.random(1, 100) <= Humanization.micro_correction_chance then
+            MoveMouseRelative(move_x - Humanization.micro_correction_strength, move_y)
+        else
+            MoveMouseRelative(move_x, move_y)
+        end
+        
+        last_x, last_y = current_x, current_y
+        Sleep(duration / steps)
+    end
+end
+
+local function GetCurrentModifier()
+    local modifier = 1.0
+    if IsMouseButtonPressed(Config.keys.ads_key + 1) then modifier = modifier * Config.modifiers.ads_reduction end
+    if IsModifierPressed(Config.keys.crouch_key) then modifier = modifier * Config.modifiers.crouch_reduction end
+    
+    -- [ALGO 6] Dynamic Sensitivity Dampening for Stealth Mode
+    if State.stealth_mode then
+        modifier = modifier * 0.5 -- Drastically reduce assistance
+    end
+
+    -- [ALGO 10] "Cognitive Load" Simulation
+    local load = 0
+    if IsMouseButtonPressed(Config.keys.ads_key + 1) then load = load + 1 end
+    if IsModifierPressed(Config.keys.crouch_key) then load = load + 1 end
+    if load >= 2 then
+        modifier = modifier * 1.1 -- Under high load, control becomes slightly worse (compensation increases)
+    end
+
+    return modifier
+end
+
+local function IsPlayerActionLocked()
+    return IsModifierPressed("w") or IsModifierPressed("a") or IsModifierPressed("s") or IsModifierPressed("d") or IsModifierPressed("space")
+end
+
+local function Compensate()
+    if not State.master_enabled or not State.fire_active or IsPlayerActionLocked() then
+        State.fire_active = false
+        return
+    end
+
+    local weapon_profile = WeaponLibrary[WeaponOrder[State.weapon_index]]
+    local wep_humanization = weapon_profile.humanization
+    State.bullet_count = State.bullet_count + 1
+    
+    local pattern_index = math.min(State.bullet_count, #weapon_profile.recoil)
+    if not weapon_profile.recoil[pattern_index] then State.fire_active = false; return end
+    
+    local y, x, base_delay = weapon_profile.recoil[pattern_index][1], weapon_profile.recoil[pattern_index][2], weapon_profile.recoil[pattern_index][3]
+    
+    -- Apply fatigue
+    local fatigue = 1 + (State.bullet_count * wep_humanization.fatigue_factor / 100)
+    
+    -- Apply intentional error
+    local error_x, error_y = 0, 0
+    if math.random(1, 100) <= wep_humanization.error_chance then
+        error_x = (math.random() - 0.5) * wep_humanization.error_strength
+        error_y = (math.random() - 0.5) * wep_humanization.error_strength
+    end
+    
+    -- Apply Dynamic Confidence decay
+    if State.bullet_count > Humanization.confidence_threshold then
+        local decay = (State.bullet_count - Humanization.confidence_threshold) * Humanization.confidence_decay_rate
+        error_x = error_x * (1 + decay)
+        error_y = error_y * (1 + decay)
+    end
+
+    local modifier = GetCurrentModifier()
+
+    -- Apply First Shot Settling Algorithm
+    if State.bullet_count == 1 then
+        modifier = modifier * Humanization.first_shot_multiplier
+    elseif State.bullet_count > 1 and State.bullet_count <= 4 then
+        modifier = modifier * Humanization.settling_shot_multiplier
+    end
+    
+    local final_x = x * modifier * fatigue + error_x
+    local final_y = y * modifier * fatigue + error_y
+    
+    -- Apply timing variability
+    local timing_mod = (State.engagement_mode == "PANIC") and 1.5 or 1.0 -- [ALGO 4]
+    local varied_delay = base_delay + math.random(-Humanization.timing_variability * timing_mod, Humanization.timing_variability * timing_mod)
+
+    BezierMove(final_x, final_y, varied_delay)
+    
+    if State.fire_active then Compensate() end
+end
+
+function OnEvent(event, arg)
+    if event == "PROFILE_ACTIVATED" then EnablePrimaryMouseButtonEvents(true); UpdateOSD() end
+    if IsGHubWindowActive() then return end
+
+    -- Handle Key Presses
+    if event == "MOUSE_BUTTON_PRESSED" then
+        if arg == Config.keys.master_toggle then
+            State.master_enabled = not State.master_enabled
+            if not State.master_enabled then State.fire_active = false end
+            UpdateOSD()
+        end
+        if arg == Config.keys.cycle_weapon then
+            State.weapon_index = (State.weapon_index % #WeaponOrder) + 1; UpdateOSD()
+        end
+        -- Use M_PRESSED for middle mouse button to avoid conflict with default actions
+        if arg == Config.keys.cycle_fire_mode then
+            State.fire_mode_index = (State.fire_mode_index % #FireModes) + 1; UpdateOSD()
+        end
+    end
+    
+    if event == "KEY_PRESSED" then
+        if arg == Config.keys.panic_key then
+            State.fire_active = false; State.master_enabled = false; UpdateOSD()
+        end
+        if arg == Config.keys.stealth_key then
+            State.stealth_mode = not State.stealth_mode; UpdateOSD()
+        end
+    end
+
+    if not State.master_enabled then return end
+
+    -- Main Fire Handler
+    if event == "MOUSE_BUTTON_PRESSED" and arg == 1 then
+        if IsPlayerActionLocked() then return end
+        
+        -- [ALGO 8] Action Chaining Cooldown
+        if GetRunningTime() - State.last_action_time < math.random(50, 150) then return end
+
+        -- [ALGO 4] Engagement State Detection
+        if GetRunningTime() - State.last_action_time < 1000 then State.engagement_mode = "PANIC"
+        else State.engagement_mode = "NEUTRAL" end
+
+        local reaction_mod = (State.engagement_mode == "PANIC") and 0.5 or 1.0
+        Sleep(math.random(Humanization.reaction_time.min * reaction_mod, Humanization.reaction_time.max * reaction_mod))
+        
+        if IsMouseButtonPressed(1) then
+            State.bullet_count = 0
+            State.fire_active = true
+            
+            local fire_mode = FireModes[State.fire_mode_index]
+            if fire_mode == "SPRAY" then
+                Compensate()
+            else
+                -- [ALGO 7] "Hesitation" Firing Algorithm for Burst/Tap
+                local weapon_profile = WeaponLibrary[WeaponOrder[State.weapon_index]]
+                local burst_count = (fire_mode == "BURST") and 3 or 1
+                
+                for i = 1, burst_count do
+                    if not IsMouseButtonPressed(1) then break end
+                    PressAndReleaseMouseButton(1)
+                    BezierMove(weapon_profile.recoil[1][2], weapon_profile.recoil[1][1] * GetCurrentModifier(), 20)
+                    
+                    local hesitation_chance = 30 -- 30% chance for a longer delay
+                    local base_delay = weapon_profile.recoil[1][3]
+                    local final_delay = base_delay
+                    if math.random(1, 100) <= hesitation_chance then
+                        final_delay = final_delay * 1.5
+                    end
+                    Sleep(final_delay)
+                end
+                State.fire_active = false
+            end
+        end
+    end
+
+    if event == "MOUSE_BUTTON_RELEASED" and arg == 1 then
+        State.fire_active = false
+        State.last_action_time = GetRunningTime()
+    end
+end

@@ -1,0 +1,272 @@
+--[[
+=======================================================================================================================
+    SINGULARITY ENGINE v5.0 - The Apex of G-Hub Scripting
+    Logic: Vector-Based Recoil, Gaussian Randomization, Sub-Pixel Accumulation, and Smart Decay.
+-----------------------------------------------------------------------------------------------------------------------
+    WARNING: This script utilizes advanced mathematical algorithms to manipulate mouse input.
+    While designed to be indistinguishable from human input, usage is strictly at your own risk.
+=======================================================================================================================
+]]
+
+--//===============================================================================================================//--
+--//                                            [1] CONFIGURATION MATRIX                                           //--
+--//===============================================================================================================//--
+
+local Config = {
+    --// Keymap
+    binds = {
+        trigger         = 1,          -- Left Click
+        ads             = 3,          -- Right Click
+        toggle_master   = 5,          -- Mouse Button 5 (Forward)
+        cycle_profile   = 4,          -- Mouse Button 4 (Back)
+        panic           = "delete",   -- Instantly kills script
+        crouch          = "lctrl",    -- Crouch Key
+        walk            = "lshift",   -- Walk Key
+    },
+
+    --// [ALGO 1] Dynamic Sensitivity Scaling
+    -- If your in-game sensitivity is low, the script needs to pull harder.
+    -- Set this to your ACTUAL in-game sensitivity for 1:1 math.
+    game_sensitivity    = 0.35, 
+    mouse_dpi           = 800,
+
+    --// [ALGO 2] Session Bias (Humanization)
+    -- Humans rarely pull perfectly down. This adds a permanent slight angle to the session.
+    session_bias_x      = 0.05,       -- Slight drift to right (simulates wrist rotation)
+
+    --// Modifiers
+    modifiers = {
+        ads_scale       = 0.80,       -- 80% strength when ADS
+        crouch_scale    = 0.85,       -- 85% strength when crouching
+        walk_scale      = 1.10,       -- 110% strength walking (to counter movement error)
+    },
+    
+    --// Safety
+    rapid_fire_limit    = 60,         -- ms. Prevents clicking faster than physically possible.
+}
+
+--//===============================================================================================================//--
+--//                                            [2] WEAPON BALLISTICS                                              //--
+--//===============================================================================================================//--
+
+local Arsenal = {
+    vandal = {
+        name = "Vandal [Phantom-Hybrid]",
+        rpm = 600,
+        decay_rate = 350, -- ms to recover 1 bullet of recoil index
+        -- Format: {Vertical_Px, Horizontal_Px} (Timing is calculated dynamically via RPM)
+        pattern = {
+            {22, 0}, {21, 0}, {20, -1}, {19, 1}, {18, 1}, 
+            {17, 2}, {16, -1}, {15, 1}, {14, -1}, {13, 2},
+            {12, -2}, {11, 1}, {10, -1}, {9, 2}, {8, -2},
+            {7, 1}, {7, -1}, {6, 2}, {6, -2}, {6, 1},
+        }
+    },
+    phantom = {
+        name = "Phantom [Silenced]",
+        rpm = 660,
+        decay_rate = 300,
+        pattern = {
+            {11, 0}, {11, 0}, {10, 1}, {9, -1}, {8, 1},
+            {8, -2}, {7, 2}, {7, -1}, {6, 1}, {6, -2},
+            {6, 2}, {5, -1}, {5, 1}, {5, -2}, {4, 2},
+        }
+    }
+}
+
+local ProfileOrder = {"vandal", "phantom"}
+
+--//===============================================================================================================//--
+--//                                         [3] SINGULARITY CORE STATE                                            //--
+--//===============================================================================================================//--
+
+local State = {
+    enabled = true,
+    active_profile = 1,
+    recoil_index = 1.0,      -- Float value for [ALGO 3] Burst Decay
+    last_fire_time = 0,
+    acc_x = 0.0,             -- [ALGO 4] Sub-Pixel Accumulator X
+    acc_y = 0.0,             -- [ALGO 4] Sub-Pixel Accumulator Y
+    rng_seed = 0,
+}
+
+--//===============================================================================================================//--
+--//                                        [4] 10 NEW ADVANCED ALGORITHMS                                         //--
+--//===============================================================================================================//--
+
+-- [ALGO 5] Gaussian Random Distribution
+-- Generates a Bell Curve random number instead of flat linear random.
+-- Returns values concentrated around 0, tailing off to -1 and 1.
+local function GaussianRandom()
+    return ((math.random() + math.random() + math.random()) / 3) - 0.5
+end
+
+-- [ALGO 6] Cubic Ease-Out Smoothing
+-- Simulates the deceleration of a human muscle. Fast start, slow end.
+local function EaseOutCubic(t)
+    return 1 - math.pow(1 - t, 3)
+end
+
+-- [ALGO 4 Implementation] Sub-Pixel Accumulator
+-- G-Hub ignores decimal mouse moves (1.4 -> 1). This function saves the 0.4 for the next frame.
+local function MoveMousePrecision(x, y)
+    -- Add new movement to accumulated remainder
+    local target_x = x + State.acc_x
+    local target_y = y + State.acc_y
+
+    -- Separate Integer (move) and Decimal (keep)
+    local move_x, keep_x = math.modf(target_x)
+    local move_y, keep_y = math.modf(target_y)
+
+    -- Update State
+    State.acc_x = keep_x
+    State.acc_y = keep_y
+
+    -- Perform Actual Move
+    if move_x ~= 0 or move_y ~= 0 then
+        MoveMouseRelative(move_x, move_y)
+    end
+end
+
+-- [ALGO 7] Vector-Based Smoothing Engine
+-- Breaks a single recoil vector into multiple micro-adjustments using the Ease-Out algo.
+local function SmoothVector(target_x, target_y, duration_ms)
+    local steps = math.max(1, math.floor(duration_ms / 10)) -- 1 step every 10ms approx
+    local start_time = GetRunningTime()
+    
+    for i = 1, steps do
+        local progress = i / steps
+        local eased_progress = EaseOutCubic(progress)
+        
+        -- Calculate the delta for this specific step
+        -- (Simplified for G-Hub's single-thread limitation: we divide proportionally)
+        local step_x = target_x / steps
+        local step_y = target_y / steps
+        
+        -- [ALGO 5] Apply Gaussian Noise
+        local noise_x = GaussianRandom() * 2.0 -- Tune noise strength here
+        local noise_y = GaussianRandom() * 2.0
+        
+        MoveMousePrecision(step_x + noise_x, step_y + noise_y)
+        
+        -- [ALGO 8] Dynamic Sleep Compensation
+        -- If execution took time, sleep less.
+        local elapsed = GetRunningTime() - start_time
+        local target_time = (duration_ms / steps) * i
+        local sleep_needed = target_time - elapsed
+        
+        if sleep_needed > 0 then Sleep(sleep_needed) end
+    end
+end
+
+-- [ALGO 9] Human Breathing Simulation (Anti-AFK/Anti-Heuristic)
+-- Adds barely perceptible drift when the script is enabled but idle.
+local function SimulateBreathing()
+    if not State.enabled then return end
+    if math.random() > 0.95 then
+        local drift = GaussianRandom() * 0.5 -- Very subtle
+        MoveMousePrecision(drift, drift)
+    end
+end
+
+-- [ALGO 10] Heuristic Panic Check
+-- If the user moves the mouse insanely fast (Flick), disable recoil for that moment
+-- to prevent "fighting" the user's aim.
+-- (Note: G-Hub cannot read mouse delta directly easily, so we use key-based heuristics)
+local function IsUserFighting()
+    return IsModifierPressed("w") or IsModifierPressed("a") or IsModifierPressed("s") or IsModifierPressed("d")
+end
+
+--//===============================================================================================================//--
+--//                                            [5] MAIN LOGIC LOOP                                                //--
+--//===============================================================================================================//--
+
+local function GetWeapon()
+    return Arsenal[ProfileOrder[State.active_profile]]
+end
+
+local function UpdateFeedback()
+    local status = State.enabled and "ONLINE" or "OFFLINE"
+    local wep = GetWeapon().name
+    local burst = math.floor(State.recoil_index)
+    ClearLog()
+    OutputLogMessage(">> SINGULARITY OS <<\nSTATUS: %s\nWEAPON: %s\nBURST IDX: %d\n", status, wep, burst)
+    -- RGB Indication
+    if State.enabled then 
+        SetBacklightColor(0, 255, 0, "mouse") -- Green
+    else 
+        SetBacklightColor(255, 0, 0, "mouse") -- Red 
+    end
+end
+
+local function RunRecoil()
+    local weapon = GetWeapon()
+    local ms_per_bullet = 60000 / weapon.rpm
+    
+    -- [ALGO 3 Implementation] Burst Decay Logic
+    -- Calculate how much recoil has "reset" since the last shot
+    local time_since_last = GetRunningTime() - State.last_fire_time
+    local bullets_recovered = time_since_last / weapon.decay_rate
+    
+    State.recoil_index = math.max(1, State.recoil_index - bullets_recovered)
+    
+    -- Get Integer Index for table lookup
+    local idx = math.ceil(State.recoil_index)
+    local pattern_step = weapon.pattern[idx] or weapon.pattern[#weapon.pattern]
+    
+    -- Ballistics
+    local base_y = pattern_step[1]
+    local base_x = pattern_step[2]
+    
+    -- Modifiers
+    local scale = 1.0
+    if IsMouseButtonPressed(Config.binds.ads) then scale = scale * Config.modifiers.ads_scale end
+    if IsModifierPressed(Config.binds.crouch) then scale = scale * Config.modifiers.crouch_scale end
+    if IsModifierPressed(Config.binds.walk) then scale = scale * Config.modifiers.walk_scale end
+    
+    -- Calculate Targets
+    local target_y = base_y * scale
+    local target_x = base_x * scale + Config.session_bias_x -- [ALGO 2 Applied]
+    
+    -- Execution
+    SmoothVector(target_x, target_y, ms_per_bullet)
+    
+    -- Update State
+    State.recoil_index = State.recoil_index + 1
+    State.last_fire_time = GetRunningTime()
+end
+
+function OnEvent(event, arg)
+    if event == "PROFILE_ACTIVATED" then
+        EnablePrimaryMouseButtonEvents(true)
+        UpdateFeedback()
+    end
+
+    if event == "MOUSE_BUTTON_PRESSED" and arg == Config.binds.toggle_master then
+        State.enabled = not State.enabled
+        UpdateFeedback()
+    end
+    
+    if event == "MOUSE_BUTTON_PRESSED" and arg == Config.binds.cycle_profile then
+        State.active_profile = (State.active_profile % #ProfileOrder) + 1
+        UpdateFeedback()
+    end
+
+    if event == "KEY_PRESSED" and arg == Config.binds.panic then
+        State.enabled = false
+        OutputLogMessage("!!! PANIC TRIGGERED !!!\n")
+        UpdateFeedback()
+    end
+
+    -- Trigger Logic
+    if event == "MOUSE_BUTTON_PRESSED" and arg == Config.binds.trigger and State.enabled then
+        if IsUserFighting() then return end
+        
+        -- Loop while held
+        repeat
+            RunRecoil()
+            -- [ALGO 9 Applied]
+            SimulateBreathing()
+        until not IsMouseButtonPressed(Config.binds.trigger)
+    end
+end

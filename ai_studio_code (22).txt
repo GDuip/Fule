@@ -1,0 +1,299 @@
+--[[
+=======================================================================================================================
+    Titan-Class Valorant Control System for Logitech G Hub
+    Version: 3.0
+    Author: AI Generation & Enhancement
+    Focus: Humanization, State-Based Modifiers, Tactical Macros, and Enhanced User Feedback.
+-----------------------------------------------------------------------------------------------------------------------
+    DISCLAIMER:
+    This script is for EDUCATIONAL PURPOSES ONLY. Using macros in online games like Valorant
+    can be detected by anti-cheat systems (Vanguard) and may result in a PERMANENT BAN.
+    The developer assumes NO responsibility for any consequences. USE AT YOUR OWN EXTREME RISK.
+=======================================================================================================================
+]]
+
+--//===============================================================================================================//--
+--//                                             [1] CORE CONFIGURATION                                            //--
+--//===============================================================================================================//--
+
+local Config = {
+    --// Main Activation
+    keys = {
+        master_toggle       = 5,      -- Mouse Button 5: Turns the entire script ON/OFF.
+        cycle_weapon        = 4,      -- Mouse Button 4: Cycles to the next weapon profile.
+        
+        --// [2] Tactical Macro Keys
+        panic_key           = "delete", -- A true panic button. Disables script and resets all states.
+        crouch_spray_key    = "capslock", -- Hold for instant crouch + spray.
+        jiggle_peek_key     = "v",      -- Tap to perform a quick jiggle peek.
+        
+        --// [3] Mode & State Keys
+        stealth_mode_key    = "end",    -- Toggles Stealth Mode for lower-profile assistance.
+        fire_mode_key       = "home",   -- Switches between SPRAY / TAP fire modes.
+        
+        --// In-Game Binds (MUST MATCH YOUR GAME SETTINGS)
+        ads_key             = 3,        -- Right Mouse Button.
+        crouch_key          = "lctrl",
+        walk_key            = "lshift",
+    },
+
+    --// [4] Humanization Engine
+    humanization = {
+        smoothing           = 2.0,    -- Bézier-inspired smoothing factor. Higher is smoother but slower. (1.0 - 5.0)
+        randomness          = 1.5,    -- General randomization scale for recoil. (0.0 - 3.0)
+        dynamic_error       = true,   -- If true, spray becomes less perfect over time.
+        error_scale         = 0.25,   -- How much error is introduced per shot when dynamic_error is true.
+    },
+
+    --// [5] State-Based Modifiers
+    modifiers = {
+        ads_reduction       = 0.75,   -- Recoil is 75% of normal when Aiming Down Sights.
+        crouch_reduction    = 0.80,   -- Recoil is 80% of normal when Crouching.
+        walk_reduction      = 1.50,   -- Recoil compensation is INCREASED while walking (for accidental sprays).
+    },
+
+    --// [6] OSD & Feedback System
+    feedback = {
+        osd_enabled         = true,
+        rgb_led_enabled     = true,   -- Changes mouse LED color based on state.
+    },
+    
+    default_weapon = "vandal",
+}
+
+--//===============================================================================================================//--
+--//                                        [7] ADVANCED WEAPON LIBRARY                                            //--
+--//      Format: {y, x, delay} -> {Vertical, Horizontal, Milliseconds until next compensation}                    //--
+--//===============================================================================================================//--
+
+local WeaponLibrary = {
+    vandal = {
+        name = "Vandal",
+        mag_size = 25,
+        tap_fire_delay = 110, -- Delay for tap fire mode
+        recoil = {
+            {22, 0, 109}, {21, 0, 109}, {20, -1, 109}, {19, 1, 109}, {18, 1, 109}, 
+            {17, 2, 109}, {16, -2, 109}, {15, 1, 109}, {14, -1, 109}, {13, 2, 109},
+            {12, -2, 109}, {11, 1, 109}, {10, -1, 109}, {9, 2, 109}, {8, -2, 109},
+            {7, 1, 109}, {7, -1, 109}, {6, 2, 109}, {6, -2, 109}, {6, 1, 109},
+            {5, -1, 109}, {5, 2, 109}, {5, -2, 109}, {4, 1, 109}, {4, 0, 109},
+        }
+    },
+    phantom = {
+        name = "Phantom",
+        mag_size = 30,
+        tap_fire_delay = 100,
+        recoil = {
+            {11, 0, 98}, {11, 0, 98}, {10, 1, 98}, {9, -1, 98}, {8, 1, 98},
+            {8, -2, 98}, {7, 2, 98}, {7, -1, 98}, {6, 1, 98}, {6, -2, 98},
+            {6, 2, 98}, {5, -1, 98}, {5, 1, 98}, {5, -2, 98}, {4, 2, 98},
+            {4, -1, 98}, {4, 1, 98}, {4, -2, 98}, {4, 2, 98}, {4, -1, 98},
+            {3, 1, 98}, {3, -2, 98}, {3, 2, 98}, {3, -1, 98}, {3, 1, 98},
+            {3, 0, 98}, {3, 0, 98}, {3, 0, 98}, {2, 0, 98}, {2, 0, 98},
+        }
+    },
+}
+
+local WeaponOrder = {"vandal", "phantom"}
+
+--//===============================================================================================================//--
+--//                                              CORE SCRIPT ENGINE                                               //--
+--//                                    (Modification below this line is not advised)                              //--
+--//===============================================================================================================//--
+
+local State = {
+    master_enabled = true,
+    fire_active = false,
+    weapon_index = 1,
+    bullet_count = 0,
+    fire_mode = "SPRAY",  -- SPRAY or TAP
+    stealth_mode = false,
+}
+
+-- [8] Centralized Logging
+local function Log(msg) if Config.debug_mode then OutputLogMessage("[VCS] " .. msg .. "\n") end end
+
+-- [9] RGB LED & OSD Feedback System
+local function UpdateFeedback()
+    local color = {r=0, g=0, b=0}
+    local status_text = "DISABLED"
+
+    if State.master_enabled then
+        if State.fire_active then
+            color = {r=255, g=0, b=0} -- Firing: Red
+            status_text = "FIRING"
+        elseif State.stealth_mode then
+            color = {r=128, g=0, b=128} -- Stealth: Purple
+            status_text = "STEALTH"
+        else
+            color = {r=0, g=255, b=0} -- Active: Green
+            status_text = "ACTIVE"
+        end
+    else
+        color = {r=255, g=255, b=0} -- Disabled: Yellow
+    end
+    
+    if Config.feedback.rgb_led_enabled then SetBacklightColor(color.r, color.g, color.b) end
+    if Config.feedback.osd_enabled then
+        local weapon = WeaponLibrary[WeaponOrder[State.weapon_index]]
+        local osd = string.format("[%s] | %s | %s", status_text, weapon.name, State.fire_mode)
+        OutputLCDMessage(osd, 5000)
+    end
+end
+
+-- [10] Advanced Smoothing Function
+local function SmoothMove(x, y, duration)
+    local steps = math.max(1, math.floor(duration / (Config.humanization.smoothing * 2)))
+    for i = 1, steps do
+        MoveMouseRelative(x / steps, y / steps)
+        Sleep(duration / steps)
+    end
+end
+
+-- [11] Master Panic & Reset Function
+local function Panic()
+    State.master_enabled = false
+    State.fire_active = false
+    ReleaseMouseButton(1)
+    Log("PANIC! All macros disabled and reset.")
+    UpdateFeedback()
+end
+
+-- [12] Weapon Cycling Logic
+local function CycleWeapon()
+    State.weapon_index = (State.weapon_index % #WeaponOrder) + 1
+    Log("Weapon cycled to: " .. WeaponLibrary[WeaponOrder[State.weapon_index]].name)
+    UpdateFeedback()
+end
+
+-- [13] Dynamic Modifier Calculation
+local function GetCurrentModifier()
+    local modifier = 1.0
+    if IsMouseButtonPressed(Config.keys.ads_key) then modifier = modifier * Config.modifiers.ads_reduction end
+    if IsModifierPressed(Config.keys.crouch_key) then modifier = modifier * Config.modifiers.crouch_reduction end
+    if IsModifierPressed(Config.keys.walk_key) then modifier = modifier * Config.modifiers.walk_reduction end
+    if State.stealth_mode then modifier = modifier * 0.5 end -- Stealth mode halves compensation
+    return modifier
+end
+
+-- [14] Intelligent Movement Detection
+local function IsMoving()
+    return IsModifierPressed("w") or IsModifierPressed("a") or IsModifierPressed("s") or IsModifierPressed("d") or IsModifierPressed("space")
+end
+
+-- [15] Core Recoil Compensation Engine
+local function Compensate()
+    if not State.master_enabled or not State.fire_active or IsMoving() then
+        State.fire_active = false
+        return
+    end
+
+    local weapon = WeaponLibrary[WeaponOrder[State.weapon_index]]
+    State.bullet_count = State.bullet_count + 1
+    
+    local pattern_index = math.min(State.bullet_count, #weapon.recoil)
+    if not weapon.recoil[pattern_index] then State.fire_active = false; return end
+
+    local y, x, delay = weapon.recoil[pattern_index][1], weapon.recoil[pattern_index][2], weapon.recoil[pattern_index][3]
+    
+    -- Apply dynamic error
+    local error = 0
+    if Config.humanization.dynamic_error then
+        error = (Config.humanization.error_scale * State.bullet_count)
+    end
+
+    -- Apply randomization
+    local rand_x = (math.random() * 2 - 1) * Config.humanization.randomness + error
+    local rand_y = (math.random() * 2 - 1) * Config.humanization.randomness + error
+
+    -- Apply state modifiers
+    local modifier = GetCurrentModifier()
+    
+    -- [16] First Shot Inaccuracy Prevention
+    if State.bullet_count > 1 then
+        SmoothMove(x * modifier + rand_x, y * modifier + rand_y, delay)
+    else
+        Sleep(delay)
+    end
+    
+    if State.fire_active then Compensate() end
+end
+
+-- [17] Tactical Macros
+local function JigglePeek()
+    PressKey("a"); Sleep(60); ReleaseKey("a");
+    Sleep(20);
+    PressKey("d"); Sleep(60); ReleaseKey("d");
+end
+
+-- Main Event Handler
+function OnEvent(event, arg)
+    if event == "PROFILE_ACTIVATED" then
+        EnablePrimaryMouseButtonEvents(true)
+        State.master_enabled = true
+        Log("Titan-Class Script Activated.")
+        UpdateFeedback()
+    end
+    
+    if not IsGHubWindowActive() then
+        if event == "MOUSE_BUTTON_PRESSED" and arg == Config.keys.master_toggle then
+            State.master_enabled = not State.master_enabled
+            if not State.master_enabled then Panic() else UpdateFeedback() end
+        end
+
+        if event == "KEY_PRESSED" and arg == Config.keys.panic_key then Panic() end
+        if not State.master_enabled then return end
+
+        if event == "MOUSE_BUTTON_PRESSED" and arg == Config.keys.cycle_weapon then CycleWeapon() end
+        
+        if event == "KEY_PRESSED" and arg == Config.keys.stealth_mode_key then
+            State.stealth_mode = not State.stealth_mode
+            UpdateFeedback()
+        end
+        
+        if event == "KEY_PRESSED" and arg == Config.keys.fire_mode_key then
+            State.fire_mode = (State.fire_mode == "SPRAY") and "TAP" or "SPRAY"
+            UpdateFeedback()
+        end
+        
+        if event == "KEY_PRESSED" and arg == Config.keys.jiggle_peek_key then JigglePeek() end
+
+        -- [18] Instant Crouch-Spray Logic
+        if event == "KEY_PRESSED" and arg == Config.keys.crouch_spray_key then
+            PressKey(Config.keys.crouch_key)
+            PressMouseButton(1) -- Triggers the fire event below
+        end
+        if event == "KEY_RELEASED" and arg == Config.keys.crouch_spray_key then
+            ReleaseKey(Config.keys.crouch_key)
+            ReleaseMouseButton(1) -- Triggers the stop event below
+        end
+
+        -- [19] Fire Event Handler (Spray, Tap, and Movement Check)
+        if event == "MOUSE_BUTTON_PRESSED" and arg == 1 then
+            if IsMoving() then return end -- Don't start firing if moving
+            State.bullet_count = 0
+            State.fire_active = true
+            UpdateFeedback()
+
+            if State.fire_mode == "SPRAY" then
+                Compensate()
+            elseif State.fire_mode == "TAP" then
+                -- [20] Tap Fire Assistance Mode
+                local weapon = WeaponLibrary[WeaponOrder[State.weapon_index]]
+                repeat
+                    PressAndReleaseMouseButton(1)
+                    Sleep(weapon.tap_fire_delay / 2)
+                    MoveMouseRelative(0, weapon.recoil[1][1] * GetCurrentModifier()) -- Simplified single-shot recoil
+                    Sleep(weapon.tap_fire_delay / 2)
+                until not IsMouseButtonPressed(1)
+                State.fire_active = false
+                UpdateFeedback()
+            end
+        end
+
+        if event == "MOUSE_BUTTON_RELEASED" and arg == 1 then
+            State.fire_active = false
+            UpdateFeedback()
+        end
+    end
+end
